@@ -12,14 +12,14 @@ The application supports 6 conversion directions divided into 3 distinct groups,
 | **A (Structural)** | `.csv` | `.json` | Converts tabular data. Assumes comma-separated values. |
 | **A (Structural)** | `.json` | `.csv` | Expects an array of flat JSON objects. |
 | **B (Text/Docs)** | `.txt` | `.pdf` | Converts plain text to Word document. Retains basic paragraph structure. |
-| **B (Text/Docs)** | `.txt` | `.docx` | Extracts raw text from Word. Complex formatting, macros, and images are ignored. |
-| **B (Text/Docs)** | `.txt` | `.odt` | Converts plain text to Word document. Retains basic paragraph structure. |
-| **B (Text/Docs)** | `.docx` | `.txt` | Extracts raw text from Word. Complex formatting, macros, and images are ignored. |
-| **B (Text/Docs)** | `.odt` | `.txt` | Converts plain text to Word document. Retains basic paragraph structure. |
-| **C (Office/PDF)** | `.docx` | `.pdf` | Converts Word to PDF. Requires LibreOffice installed on the system. |
-| **C (Office/PDF)** | `.docx` | `.odt` | Converts OpenDocument Text to PDF. Requires LibreOffice installed on the system. |
-| **C (Office/PDF)** | `.odt` | `.pdf` | Converts Word to PDF. Requires LibreOffice installed on the system. |
-| **C (Office/PDF)** | `.odt` | `.docx` | Converts OpenDocument Text to PDF. Requires LibreOffice installed on the system. |
+| **B (Text/Docs)** | `.txt` | `.docx` | Converts plain text to .docx document. Retains basic paragraph structure. |
+| **B (Text/Docs)** | `.txt` | `.odt` | Converts plain text to .odt document. Retains basic paragraph structure. |
+| **B (Text/Docs)** | `.docx` | `.txt` | Extracts raw text from .docx. Complex formatting, macros, and images are ignored. |
+| **B (Text/Docs)** | `.odt` | `.txt` | Extracts raw text from .odt. Complex formatting, macros, and images are ignored. |
+| **C (Office/PDF)** | `.docx` | `.pdf` | Converts .docx to PDF. |
+| **C (Office/PDF)** | `.docx` | `.odt` | Converts .docx to .odt. |
+| **C (Office/PDF)** | `.odt` | `.pdf` | Converts .odt to PDF. |
+| **C (Office/PDF)** | `.odt` | `.docx` | Converts .odt to .docx. |
 
 ### Data Structure Details (JSON/CSV)
 *   **Encoding:** All text, CSV, and JSON operations strictly enforce `UTF-8` encoding to ensure proper handling of Polish diacritics.
@@ -64,5 +64,5 @@ The repository includes a set of sample files for testing purposes. You can find
 
 ## Credits & Disclosures
 *   **Author:** Piotr Kluga
-*   **Libraries Used:** `tkinter`, `pathlib`, `subprocess`, `csv`, `json`, `python-docx`
-*   **AI Usage Disclosure:** Gemini was used to assist in generating this README structure
+*   **Libraries Used:** `tkinter`, `pathlib`, `pandas`, `customtkinter`, `fpdf`, `python-docx`, `odf`, `reportlab`, `os`, `re`
+*   **AI Usage Disclosure:** Gemini was used to assist in generating this README structure, and as a help to find alternative to using libreoffice for Group C conversions
