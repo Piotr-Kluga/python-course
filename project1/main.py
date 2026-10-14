@@ -1,16 +1,23 @@
 import customtkinter as ctk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog
 import os
-from PIL import Image
-import shutil
 import pandas as pd
 from fpdf import FPDF
 from docx import Document
-from odf.text import P, H
+
+from odf.text import P, H, Span
 from odf.opendocument import OpenDocumentText
 from odf.opendocument import load as load_odt
 from odf.teletype import extractText
-from odf.namespaces import TEXTNS
+from odf.namespaces import TEXTNS, TABLENS, STYLENS, FONS
+from odf.table import Table, TableRow, TableCell
+from odf.style import Style, TextProperties
+
+from reportlab.lib.pagesizes import letter
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table as RLTable, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib import colors
+
 from pathlib import Path
 import re
 
@@ -34,6 +41,94 @@ TEXT_BLOCK_QNAMES = {
     (TEXTNS, "p"),  # Paragraph
     (TEXTNS, "h"),  # Heading
 }
+TABLE_QNAME = (TABLENS, "table")
+
+def build_style_map(odt_doc):
+    """Maps style names to their bold/italic boolean properties."""
+    style_map = {}
+    
+    # Collect styles from both styles.xml and content.xml automatic styles
+    all_styles = []
+    if hasattr(odt_doc, "styles") and odt_doc.styles:
+        all_styles.extend(getattr(odt_doc.styles, "childNodes", []))
+    if hasattr(odt_doc, "automaticstyles") and odt_doc.automaticstyles:
+        all_styles.extend(getattr(odt_doc.automaticstyles, "childNodes", []))
+
+    for style in all_styles:
+        name = style.getAttribute("name")
+        if not name:
+            continue
+            
+        is_bold, is_italic = False, False
+        for child in getattr(style, "childNodes", []):
+            if getattr(child, "qname", None) == (STYLENS, "text-properties"):
+                # odfpy stores attributes in a dict child.attributes keyed by (namespace, localname)
+                # or exposes them via plain lowercase string to getAttribute()
+                attrs = getattr(child, "attributes", {})
+                
+                # Check both tuple keys and normalized string attributes
+                weight = (
+                    attrs.get((FONS, "font-weight")) 
+                    or child.getAttribute("fontweight") 
+                    or ""
+                ).lower()
+                
+                font_style = (
+                    attrs.get((FONS, "font-style")) 
+                    or child.getAttribute("fontstyle") 
+                    or ""
+                ).lower()
+
+                if weight in ("bold", "700", "800", "900"):
+                    is_bold = True
+                if font_style in ("italic", "oblique"):
+                    is_italic = True
+                    
+        style_map[name] = {"bold": is_bold, "italic": is_italic}
+        
+    return style_map
+
+def extract_runs(element, style_map):
+    """Recursively yields (text, is_bold, is_italic) tokens for an ODF block."""
+    runs = []
+    for child in getattr(element, "childNodes", []):
+        # Plain text XML node
+        if child.nodeType == 3:  # TEXT_NODE
+            if child.data:
+                runs.append((child.data, False, False))
+        # Styled span
+        elif getattr(child, "qname", None) == (TEXTNS, "span"):
+            span_style = child.getAttribute((TEXTNS, "style-name")) or ""
+            info = style_map.get(span_style, {"bold": False, "italic": False})
+            text = extractText(child)
+            if text:
+                runs.append((text, info["bold"], info["italic"]))
+        else:
+            # Fallback for nested elements
+            text = extractText(child)
+            if text:
+                runs.append((text, False, False))
+    return runs
+
+def iter_blocks(root_node):
+    """
+    Recursively walks all branches (sections, lists, root body)
+    yielding top-level blocks: ('p', elem), ('h', elem), or ('table', elem).
+    """
+    for child in getattr(root_node, "childNodes", []):
+        qname = getattr(child, "qname", None)
+        if not qname:
+            continue
+            
+        if qname == (TEXTNS, "p"):
+            yield ("p", child)
+        elif qname == (TEXTNS, "h"):
+            yield ("h", child)
+        elif qname == (TABLENS, "table"):
+            yield ("table", child)
+        else:
+            # Traverse nested containers (e.g. text:section, draw:text-box, list-item)
+            yield from iter_blocks(child)
 
 
 def verify_creation_of_file(ext):
@@ -84,9 +179,12 @@ def create_buttons_for_extension(ext):
     elif ext == ".docx":
         ctk.CTkButton(button_container, text="To Txt", command=convert_docx_to_txt).pack(pady=6)
         ctk.CTkButton(button_container, text="To Pdf", command=convert_docx_to_pdf).pack(pady=6)
+        ctk.CTkButton(button_container, text="To Odt", command=convert_docx_to_odt).pack(pady=6)
 
     elif ext == ".odt":
         ctk.CTkButton(button_container, text="To Txt", command=convert_odt_to_txt).pack(pady=6)
+        ctk.CTkButton(button_container, text="To Pdf", command=convert_odt_to_pdf).pack(pady=6)
+        ctk.CTkButton(button_container, text="To Docx", command=convert_odt_to_docx).pack(pady=6)
 
     else:
         ctk.CTkLabel(button_container, text=f"No specific tools for {ext} files.").pack(pady=10)
@@ -196,19 +294,250 @@ def convert_odt_to_txt():
 
 
 def convert_docx_to_pdf():
-    return
+    doc = Document(original_file_path)
+    pdf = SimpleDocTemplate(converted_file_path+'\\converted_file.pdf', pagesize=letter)
+    story = []
+    
+    styles = getSampleStyleSheet()
+    normal_style = styles["Normal"]
+
+    # 1. Transfer paragraphs (converting bold/italic runs into ReportLab mini-HTML)
+    for p in doc.paragraphs:
+        if not p.text.strip():
+            story.append(Spacer(1, 10))
+            continue
+            
+        xml_runs = []
+        for r in p.runs:
+            t = r.text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            if r.bold:
+                t = f"<b>{t}</b>"
+            if r.italic:
+                t = f"<i>{t}</i>"
+            xml_runs.append(t)
+            
+        para_text = "".join(xml_runs)
+        story.append(Paragraph(para_text, normal_style))
+        story.append(Spacer(1, 6))
+
+    # 2. Transfer tables
+    for table in doc.tables:
+        table_data = []
+        for row in table.rows:
+            row_data = [Paragraph(cell.text.replace("\n", "<br/>"), normal_style) for cell in row.cells]
+            table_data.append(row_data)
+        
+        if table_data:
+            rl_table = RLTable(table_data)
+            rl_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, -1), colors.whitesmoke),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ]))
+            story.append(rl_table)
+            story.append(Spacer(1, 12))
+
+    pdf.build(story)
+    verify_creation_of_file('.pdf')
 
 
 def convert_docx_to_odt():
-    return
+    doc = Document(original_file_path)
+    odt_doc = OpenDocumentText()
+
+    # Predefine styles for bold / italic runs
+    bold_style = Style(name="BoldStyle", family="text")
+    bold_style.addElement(TextProperties(fontweight="bold", fontweightasian="bold", fontweightcomplex="bold"))
+    odt_doc.styles.addElement(bold_style)
+
+    italic_style = Style(name="ItalicStyle", family="text")
+    italic_style.addElement(TextProperties(fontstyle="italic", fontstyleasian="italic", fontstylecomplex="italic"))
+    odt_doc.styles.addElement(italic_style)
+
+    bold_italic_style = Style(name="BoldItalicStyle", family="text")
+    bold_italic_style.addElement(TextProperties(fontweight="bold", fontstyle="italic"))
+    odt_doc.styles.addElement(bold_italic_style)
+
+    # 1. Transfer Paragraphs and formatted runs
+    for paragraph in doc.paragraphs:
+        p = P()
+        for run in paragraph.runs:
+            if not run.text:
+                continue
+            
+            # Match run formatting to defined ODF styles
+            if run.bold and run.italic:
+                p.addElement(Span(stylename=bold_italic_style, text=run.text))
+            elif run.bold:
+                p.addElement(Span(stylename=bold_style, text=run.text))
+            elif run.italic:
+                p.addElement(Span(stylename=italic_style, text=run.text))
+            else:
+                p.addText(run.text)
+                
+        odt_doc.text.addElement(p)
+
+    # 2. Transfer Tables
+    for table in doc.tables:
+        odt_table = Table()
+        for row in table.rows:
+            odt_row = TableRow()
+            for cell in row.cells:
+                odt_cell = TableCell()
+                for p_cell in cell.paragraphs:
+                    p = P(text=p_cell.text)
+                    odt_cell.addElement(p)
+                odt_row.addElement(odt_cell)
+            odt_table.addElement(odt_row)
+        odt_doc.text.addElement(odt_table)
+
+    odt_doc.save(converted_file_path+'\\converted_file.odt')
+    verify_creation_of_file('.odt')
+
+def sanitize_reportlab_text(text: str) -> str:
+    """Escapes XML entities so ReportLab's parser never breaks."""
+    text = text.replace("&", "&amp;")
+    text = text.replace("<", "&lt;")
+    text = text.replace(">", "&gt;")
+    text = text.replace('"', "&quot;")
+    text = text.replace("'", "&apos;")
+    # Remove ASCII control characters that invalidate PDF streams
+    text = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]", "", text)
+    return text
 
 
 def convert_odt_to_pdf():
-    return
+    odt_doc = load_odt(original_file_path)
+    style_map = build_style_map(odt_doc)
+    
+    pdf = SimpleDocTemplate(
+        converted_file_path+'\\converted_file.pdf',
+        pagesize=letter,
+        leftMargin=54,
+        rightMargin=54,
+        topMargin=54,
+        bottomMargin=54
+    )
+    story = []
+    
+    styles = getSampleStyleSheet()
+    normal_style = styles["Normal"]
+    normal_style.leading = 14
+    
+    heading_style = styles["Heading1"]
+    heading_style.leading = 20
+    
+    body_root = getattr(odt_doc, "text", None) or getattr(odt_doc, "body", None)
+    
+    for block_type, elem in iter_blocks(body_root):
+        if block_type in ("p", "h"):
+            runs = extract_runs(elem, style_map)
+            formatted_chunks = []
+            
+            for text, bold, italic in runs:
+                clean_text = sanitize_reportlab_text(text)
+                if not clean_text:
+                    continue
+                if bold and italic:
+                    clean_text = f"<b><i>{clean_text}</i></b>"
+                elif bold:
+                    clean_text = f"<b>{clean_text}</b>"
+                elif italic:
+                    clean_text = f"<i>{clean_text}</i>"
+                formatted_chunks.append(clean_text)
+                
+            full_html = "".join(formatted_chunks).strip()
+            if not full_html:
+                story.append(Spacer(1, 8))
+                continue
+                
+            target_style = heading_style if block_type == "h" else normal_style
+            story.append(Paragraph(full_html, target_style))
+            story.append(Spacer(1, 6))
+            
+        elif block_type == "table":
+            table_data = []
+            rows = [
+                r for r in getattr(elem, "childNodes", [])
+                if getattr(r, "qname", None) == (TABLENS, "table-row")
+            ]
+            for row in rows:
+                cells = [
+                    c for c in getattr(row, "childNodes", [])
+                    if getattr(c, "qname", None) == (TABLENS, "table-cell")
+                ]
+                row_data = [
+                    Paragraph(
+                        sanitize_reportlab_text(extractText(c).strip()).replace("\n", "<br/>"),
+                        normal_style
+                    )
+                    for c in cells
+                ]
+                if row_data:
+                    table_data.append(row_data)
+                    
+            if table_data:
+                rl_table = RLTable(table_data)
+                rl_table.setStyle(TableStyle([
+                    ('BACKGROUND', (0, 0), (-1, -1), colors.whitesmoke),
+                    ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+                    ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ]))
+                story.append(rl_table)
+                story.append(Spacer(1, 12))
+                
+    # If the document is completely empty, prevent ReportLab from writing an invalid 0-page PDF
+    if not story:
+        story.append(Paragraph(" ", normal_style))
+        
+    pdf.build(story)
+    verify_creation_of_file('.pdf')
 
 
 def convert_odt_to_docx():
-    return
+    odt_doc = load_odt(original_file_path)
+    style_map = build_style_map(odt_doc)
+    doc = Document()
+    
+    body_root = getattr(odt_doc, "text", None) or getattr(odt_doc, "body", None)
+    
+    for block_type, elem in iter_blocks(body_root):
+        if block_type in ("p", "h"):
+            p = doc.add_heading(level=1) if block_type == "h" else doc.add_paragraph()
+            runs = extract_runs(elem, style_map)
+            
+            for text, bold, italic in runs:
+                if text:
+                    run = p.add_run(text)
+                    run.bold = bold
+                    run.italic = italic
+                    
+        elif block_type == "table":
+            rows = [
+                r for r in getattr(elem, "childNodes", [])
+                if getattr(r, "qname", None) == (TABLENS, "table-row")
+            ]
+            if not rows:
+                continue
+                
+            first_cells = [
+                c for c in getattr(rows[0], "childNodes", [])
+                if getattr(c, "qname", None) == (TABLENS, "table-cell")
+            ]
+            col_count = len(first_cells) or 1
+            table = doc.add_table(rows=len(rows), cols=col_count)
+            table.style = "Table Grid"
+            
+            for r_idx, row in enumerate(rows):
+                cells = [
+                    c for c in getattr(row, "childNodes", [])
+                    if getattr(c, "qname", None) == (TABLENS, "table-cell")
+                ]
+                for c_idx, cell in enumerate(cells[:col_count]):
+                    table.cell(r_idx, c_idx).text = extractText(cell).strip()
+
+    doc.save(converted_file_path+'\\converted_file.docx')
+    verify_creation_of_file('.docx')
 
 
 
