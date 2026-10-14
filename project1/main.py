@@ -43,6 +43,7 @@ TEXT_BLOCK_QNAMES = {
 }
 TABLE_QNAME = (TABLENS, "table")
 
+
 def build_style_map(odt_doc):
     """Maps style names to their bold/italic boolean properties."""
     style_map = {}
@@ -88,6 +89,7 @@ def build_style_map(odt_doc):
         
     return style_map
 
+
 def extract_runs(element, style_map):
     """Recursively yields (text, is_bold, is_italic) tokens for an ODF block."""
     runs = []
@@ -109,6 +111,7 @@ def extract_runs(element, style_map):
             if text:
                 runs.append((text, False, False))
     return runs
+
 
 def iter_blocks(root_node):
     """
@@ -135,24 +138,71 @@ def verify_creation_of_file(ext):
     try:
         open(converted_file_path+'\\converted_file'+ext,mode='r',newline='',encoding='utf-8')
     except:
-        show_popup('Failure!')
+        show_popup(message='Failure!')
     else:
-        show_popup('Success!')
+        show_popup(message='Success!')
 
 
-def show_popup(message):
-    # Create a new top-level window
+def show_popup(title="Notice", message="Message", show_cancel=False):
+    """
+    Shows a modal popup and blocks execution until resolved.
+    
+    Returns:
+        bool: True if 'Yes'/'OK' clicked, False if 'No' or closed via 'X'.
+    """
     popup = ctk.CTkToplevel(app)
-    popup.geometry("300x150")
-    popup.title("Notification")
+    popup.title(title)
+    popup.geometry("320x160")
+    popup.resizable(False, False)
 
-    # Keep popup focused on top of the main window
-    popup.attributes("-topmost", True)
+    # Center popup relative to parent window
+    popup.transient(app)
     popup.grab_set()
 
+    # Default to False (handles closing with 'X' button or Alt+F4)
+    result = {"value": False}
+
+    def on_confirm():
+        result["value"] = True
+        popup.destroy()
+
+    def on_cancel():
+        result["value"] = False
+        popup.destroy()
+
+    # Route window close (X button) through the cancel logic
+    popup.protocol("WM_DELETE_WINDOW", on_cancel)
+
     # Message label
-    label = ctk.CTkLabel(popup, text=message, font=("Arial", 14))
-    label.pack(pady=20)
+    label = ctk.CTkLabel(popup, text=message, font=("Arial", 14), wraplength=280)
+    label.pack(pady=(25, 20))
+
+    # Button container
+    btn_frame = ctk.CTkFrame(popup, fg_color="transparent")
+    btn_frame.pack(pady=5)
+
+    if show_cancel:
+        # 2-button layout: Yes / No
+        yes_btn = ctk.CTkButton(btn_frame, text="Yes", width=90, command=on_confirm)
+        yes_btn.pack(side="left", padx=10)
+
+        no_btn = ctk.CTkButton(
+            btn_frame, 
+            text="No", 
+            width=90, 
+            fg_color="gray", 
+            hover_color="#555555", 
+            command=on_cancel
+        )
+        no_btn.pack(side="left", padx=10)
+    else:
+        # 1-button layout: OK
+        ok_btn = ctk.CTkButton(btn_frame, text="OK", width=90, command=on_confirm)
+        ok_btn.pack()
+
+    # Pauses the caller until popup is destroyed
+    app.wait_window(popup)
+    return result["value"]
 
 
 def clear_dynamic_buttons():
@@ -393,6 +443,7 @@ def convert_docx_to_odt():
 
     odt_doc.save(converted_file_path+'\\converted_file.odt')
     verify_creation_of_file('.odt')
+
 
 def sanitize_reportlab_text(text: str) -> str:
     """Escapes XML entities so ReportLab's parser never breaks."""
