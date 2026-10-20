@@ -77,7 +77,8 @@ app.title("File Converter")
 original_file_path = None
 project_path = str(Path().resolve()) + "\\project1"
 converted_file_path = project_path + "\\converted"
-converted_file_name = 'converted_file'
+DEFAULT_FILENAME = 'converted_file'
+converted_file_name = DEFAULT_FILENAME
 
 main_frame = ctk.CTkFrame(app)
 main_frame.pack(fill="both", expand=True, padx=10, pady=10)
@@ -182,10 +183,27 @@ def iter_blocks(root_node):
             yield from iter_blocks(child)
 
 
+def on_filename_change(event=None):
+    """Updates the global variable whenever the user types or leaves the entry."""
+    global converted_file_name
+    
+    # Strip whitespace to prevent accidental spaces
+    user_input = filename_entry.get().strip()
+    
+    # If the user left it empty, fall back to default
+    if not user_input:
+        converted_file_name = DEFAULT_FILENAME
+    else:
+        converted_file_name = user_input
+
+    # Optional: Visual status check
+    status_label.configure(text=f"Current filename: {converted_file_name}")
+
+
 def verify_creation_of_file(ext):
     try:
         open(
-            converted_file_path + "\\converted_file" + ext,
+            converted_file_path + "\\" + converted_file_name + "" + ext,
             mode="r",
             newline="",
             encoding="utf-8",
@@ -344,15 +362,15 @@ def choose_destination():
 def convert_csv_to_json():
     df = pd.read_csv(original_file_path)
     df.to_json(
-        converted_file_path + "\\converted_file.json", orient="records", lines=True
+        converted_file_path + "\\" + converted_file_name + ".json", orient="records", lines=True
     )
     verify_creation_of_file(".json")
 
 
 def convert_json_to_csv():
-    df = pd.read_json(original_file_path)
+    df = pd.read_json(original_file_path, orient="records", lines=True)
     df.to_csv(
-        converted_file_path + "\\converted_file.csv", encoding="utf-8", index=False
+        converted_file_path + "\\" + converted_file_name + ".csv", encoding="utf-8", index=False
     )
     verify_creation_of_file(".csv")
 
@@ -367,7 +385,7 @@ def convert_txt_to_docx():
             text = x.rstrip("\r\n")
             docx.add_paragraph(text)
 
-    docx.save(converted_file_path + "\\converted_file.docx")
+    docx.save(converted_file_path + "\\" + converted_file_name + ".docx")
     verify_creation_of_file(".docx")
 
 
@@ -382,7 +400,7 @@ def convert_txt_to_odt():
             p = P(text=text)
             odt.text.addElement(p)
 
-    odt.save(converted_file_path + "\\converted_file.odt")
+    odt.save(converted_file_path + "\\" + converted_file_name + ".odt")
     verify_creation_of_file(".odt")
 
 
@@ -395,7 +413,7 @@ def convert_txt_to_pdf():
     ) as original_file:
         for x in original_file:
             pdf.cell(200, 10, txt=x, ln=1, align="C")
-        pdf.output(converted_file_path + "\\converted_file.pdf")
+        pdf.output(converted_file_path + "\\" + converted_file_name + ".pdf")
     verify_creation_of_file(".pdf")
 
 
@@ -404,7 +422,7 @@ def convert_docx_to_txt():
     lines = []
     for p in docx.paragraphs:
         lines.append(p.text)
-    with open(converted_file_path + "\\converted_file.txt", "w", encoding="utf-8") as f:
+    with open(converted_file_path + "\\" + converted_file_name + ".txt", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     verify_creation_of_file(".txt")
 
@@ -425,7 +443,7 @@ def convert_odt_to_txt():
     # We iterate child nodes or use getElementsByType to capture textual blocks:
     for element in iter_text_blocks(odt.body):
         lines.append(extractText(element))
-    with open(converted_file_path + "\\converted_file.txt", "w", encoding="utf-8") as f:
+    with open(converted_file_path + "\\" + converted_file_name + ".txt", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     verify_creation_of_file(".txt")
 
@@ -433,7 +451,7 @@ def convert_odt_to_txt():
 def convert_docx_to_pdf():
     doc = Document(original_file_path)
     pdf = SimpleDocTemplate(
-        converted_file_path + "\\converted_file.pdf", pagesize=letter
+        converted_file_path + "\\" + converted_file_name + ".pdf", pagesize=letter
     )
     story = []
 
@@ -545,7 +563,7 @@ def convert_docx_to_odt():
             odt_table.addElement(odt_row)
         odt_doc.text.addElement(odt_table)
 
-    odt_doc.save(converted_file_path + "\\converted_file.odt")
+    odt_doc.save(converted_file_path + "\\" + converted_file_name + ".odt")
     verify_creation_of_file(".odt")
 
 
@@ -566,7 +584,7 @@ def convert_odt_to_pdf():
     style_map = build_style_map(odt_doc)
 
     pdf = SimpleDocTemplate(
-        converted_file_path + "\\converted_file.pdf",
+        converted_file_path + "\\" + converted_file_name + ".pdf",
         pagesize=letter,
         leftMargin=54,
         rightMargin=54,
@@ -702,7 +720,7 @@ def convert_odt_to_docx():
                 for c_idx, cell in enumerate(cells[:col_count]):
                     table.cell(r_idx, c_idx).text = extractText(cell).strip()
 
-    doc.save(converted_file_path + "\\converted_file.docx")
+    doc.save(converted_file_path + "\\" + converted_file_name + ".docx")
     verify_creation_of_file(".docx")
 
 
@@ -718,6 +736,24 @@ destination_button = ctk.CTkButton(
     main_frame, text="Choose destination", command=choose_destination
 )
 destination_button.pack(pady=5)
+
+label = ctk.CTkLabel(main_frame, text="Enter Output Filename:", font=("Arial", 14))
+label.pack(pady=(30, 5))
+
+# Text Entry with placeholder
+filename_entry = ctk.CTkEntry(
+    main_frame,
+    placeholder_text=f"e.g. {DEFAULT_FILENAME}",
+    width=260
+)
+filename_entry.pack(pady=5)
+
+# Bind key release (<KeyRelease>) to update the global variable live as the user types
+filename_entry.bind("<KeyRelease>", on_filename_change)
+
+# Status label to demonstrate the global variable updating in real time
+status_label = ctk.CTkLabel(main_frame, text=f"Current filename: {converted_file_name}", text_color="gray")
+status_label.pack(pady=10)
 
 
 if __name__ == "__main__":
