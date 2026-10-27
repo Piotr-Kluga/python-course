@@ -200,6 +200,20 @@ def on_filename_change(event=None):
     status_label.configure(text=f"Current filename: {converted_file_name}")
 
 
+def does_file_already_exist(ext) -> bool:
+    try:
+        open(
+                    converted_file_path + "\\" + converted_file_name + "" + ext,
+                    mode="r",
+                    newline="",
+                    encoding="utf-8",
+        )
+    except:
+        return True
+    else:
+        return show_popup(message="File with this name already exists. \nDo you want to overwrite?", show_cancel=True)
+
+
 def verify_creation_of_file(ext):
     try:
         open(
@@ -342,7 +356,9 @@ def load_file():
     )
     if not file_path:
         return
-
+    if not os.access(file_path, os.R_OK):
+        show_popup(message="Can't read this file")
+        return
     original_file_path = file_path
 
     # Extract extension in lowercase (e.g., '.csv', '.pdf')
@@ -355,11 +371,16 @@ def choose_destination():
     destination = filedialog.askdirectory()
     if not destination:
         return
+    if not os.access(destination, os.W_OK):
+        show_popup(message="Can't write in this directory")
+        return
     converted_file_path = destination
     return
 
 
 def convert_csv_to_json():
+    if not does_file_already_exist(".json"):
+            return
     df = pd.read_csv(original_file_path)
     df.to_json(
         converted_file_path + "\\" + converted_file_name + ".json", orient="records", lines=True
@@ -368,6 +389,8 @@ def convert_csv_to_json():
 
 
 def convert_json_to_csv():
+    if not does_file_already_exist(".csv"):
+            return
     df = pd.read_json(original_file_path, orient="records", lines=True)
     df.to_csv(
         converted_file_path + "\\" + converted_file_name + ".csv", encoding="utf-8", index=False
@@ -376,6 +399,8 @@ def convert_json_to_csv():
 
 
 def convert_txt_to_docx():
+    if not does_file_already_exist(".docx"):
+            return
     docx = Document()
 
     with open(
@@ -390,6 +415,8 @@ def convert_txt_to_docx():
 
 
 def convert_txt_to_odt():
+    if not does_file_already_exist(".odt"):
+            return
     odt = OpenDocumentText()
 
     with open(
@@ -405,6 +432,8 @@ def convert_txt_to_odt():
 
 
 def convert_txt_to_pdf():
+    if not does_file_already_exist(".pdf"):
+        return
     pdf = FPDF()
     pdf.add_page()
     pdf.set_font("Arial", size=15)
@@ -418,6 +447,8 @@ def convert_txt_to_pdf():
 
 
 def convert_docx_to_txt():
+    if not does_file_already_exist(".txt"):
+            return
     docx = Document(original_file_path)
     lines = []
     for p in docx.paragraphs:
@@ -436,6 +467,8 @@ def iter_text_blocks(node):
 
 
 def convert_odt_to_txt():
+    if not does_file_already_exist(".txt"):
+            return
     odt = load_odt(original_file_path)
     lines = []
 
@@ -449,6 +482,8 @@ def convert_odt_to_txt():
 
 
 def convert_docx_to_pdf():
+    if not does_file_already_exist(".pdf"):
+            return
     doc = Document(original_file_path)
     pdf = SimpleDocTemplate(
         converted_file_path + "\\" + converted_file_name + ".pdf", pagesize=letter
@@ -506,6 +541,8 @@ def convert_docx_to_pdf():
 
 
 def convert_docx_to_odt():
+    if not does_file_already_exist(".odt"):
+            return
     doc = Document(original_file_path)
     odt_doc = OpenDocumentText()
 
@@ -580,6 +617,8 @@ def sanitize_reportlab_text(text: str) -> str:
 
 
 def convert_odt_to_pdf():
+    if not does_file_already_exist(".pdf"):
+            return
     odt_doc = load_odt(original_file_path)
     style_map = build_style_map(odt_doc)
 
@@ -676,6 +715,8 @@ def convert_odt_to_pdf():
 
 
 def convert_odt_to_docx():
+    if not does_file_already_exist(".docx"):
+            return
     odt_doc = load_odt(original_file_path)
     style_map = build_style_map(odt_doc)
     doc = Document()
