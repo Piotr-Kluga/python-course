@@ -39,7 +39,7 @@ You can run this application in two ways: using a standalone pre-compiled execut
 ### Option 1: Running the Pre-compiled Executable (Easiest)
 This project includes a standalone executable built with PyInstaller. You do not need to install Python or any external dependencies to use this method.
 
-1. Download the compiled `.exe` file (e.g., `main.exe` or `converter.exe`) from the repository releases/binaries folder.
+1. Download the compiled `.exe` file (e.g., `main.exe` or `converter.exe`) from the repository releases/binaries/distribution folder.
 2. Double-click the `.exe` file to launch the application.
 *(Note: Because the executable is not digitally signed, Windows SmartScreen or your antivirus might display a prompt. You can safely select "More info" and "Run anyway".)*
 
