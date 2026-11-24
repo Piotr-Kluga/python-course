@@ -1,10 +1,8 @@
-from logic import DataProcessor
-from ui import DataCleanupApp
+from ui import DataStudioApp
 
 
 def main():
-    processor = DataProcessor()
-    app = DataCleanupApp(processor)
+    app = DataStudioApp()
     app.mainloop()
 
 
