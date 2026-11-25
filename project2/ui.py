@@ -4,7 +4,7 @@ from tkinter import filedialog, messagebox, ttk
 import customtkinter as ctk
 import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from logic import DataSession, create_figure, suggest_plot_title
+from logic import DataSession, create_figure, suggest_plot_title, export_figure
 
 ctk.set_appearance_mode("System")
 ctk.set_default_color_theme("blue")
@@ -37,6 +37,21 @@ class DataStudioApp(ctk.CTk):
         ctk.CTkButton(self.sidebar, text="Load CSV", command=self.load_csv).pack(
             pady=5, padx=15, fill="x"
         )
+
+        # CSV Export controls (separator choice + save button)
+        export_csv_frame = ctk.CTkFrame(self.sidebar, fg_color="transparent")
+        export_csv_frame.pack(pady=5, padx=15, fill="x")
+
+        self.csv_sep_selector = ctk.CTkSegmentedButton(
+            export_csv_frame, values=[",", ";"], width=70
+        )
+        self.csv_sep_selector.set(",")
+        self.csv_sep_selector.pack(side="left", padx=(0, 5))
+
+        ctk.CTkButton(
+            export_csv_frame, text="Export CSV", fg_color="#2980b9", command=self.export_csv
+        ).pack(side="left", fill="x", expand=True)
+
         ctk.CTkButton(
             self.sidebar, text="Reset to Raw", fg_color="#7f8c8d", command=self.reset_data
         ).pack(pady=5, padx=15, fill="x")
@@ -140,16 +155,56 @@ class DataStudioApp(ctk.CTk):
 
     # --- Views ---
 
-    def show_preview_view(self):
+    def show_preview_view(self, table_source: str = "Current Data"):
         if not self._require_session():
             return
         self._clear_workspace()
+
+        s = self.session.get_before_after_summary()
+
+        # Top Raw vs. Current comparison banner
+        summary_bar = ctk.CTkFrame(self.workspace)
+        summary_bar.pack(fill="x", padx=15, pady=(10, 5))
         ctk.CTkLabel(
-            self.workspace,
-            text="Dataset Preview (first 100 rows)",
-            font=ctk.CTkFont(size=16, weight="bold"),
-        ).pack(anchor="w", padx=15, pady=(10, 0))
-        self._render_table(self.workspace, self.session.current)
+            summary_bar,
+            text=(
+                f"Rows: {s['raw_rows']} → {s['cur_rows']}   |   "
+                f"Cols: {s['raw_cols']} → {s['cur_cols']}   |   "
+                f"Missing Cells: {s['raw_missing']} → {s['cur_missing']}   |   "
+                f"Exact Duplicates: {s['raw_duplicates']} → {s['cur_duplicates']}"
+            ),
+            font=ctk.CTkFont(weight="bold"),
+        ).pack(anchor="w", padx=12, pady=8)
+
+        # Tabbed view for Data Table, Column Profile, and Descriptive Statistics
+        tabview = ctk.CTkTabview(self.workspace)
+        tabview.pack(fill="both", expand=True, padx=15, pady=(0, 10))
+
+        tab_data = tabview.add("Data Table")
+        tab_profile = tabview.add("Column Profile")
+        tab_stats = tabview.add("Descriptive Statistics")
+
+        # Tab 1: Raw vs. Current Data Table toggle
+        top_controls = ctk.CTkFrame(tab_data, fg_color="transparent")
+        top_controls.pack(fill="x", padx=10, pady=(5, 0))
+
+        ctk.CTkLabel(top_controls, text="Dataset View (first 100 rows):").pack(side="left")
+        source_switch = ctk.CTkSegmentedButton(
+            top_controls,
+            values=["Current Data", "Raw Data"],
+            command=lambda val: self.show_preview_view(table_source=val),
+        )
+        source_switch.set(table_source)
+        source_switch.pack(side="right")
+
+        df_to_show = self.session.current if table_source == "Current Data" else self.session.raw
+        self._render_table(tab_data, df_to_show, max_rows=100)
+
+        # Tab 2: Column Profile (dtypes, missing count & %, unique count, sample values)
+        self._render_table(tab_profile, self.session.get_column_profile(), max_rows=200)
+
+        # Tab 3: Descriptive Statistics (describe)
+        self._render_table(tab_stats, self.session.get_descriptive_stats(), max_rows=50)
 
     def show_missing_view(self):
         if not self._require_session():
@@ -203,9 +258,7 @@ class DataStudioApp(ctk.CTk):
             options_frame,
             text="Apply Selected Cleanup",
             fg_color="green",
-            command=lambda: messagebox.showinfo(
-                "Next Step", f"Ready to wire: {self.missing_strategy.get()}"
-            ),
+            command=self._apply_missing_cleanup,
         ).pack(side="left", padx=10, pady=10)
 
         # 3. Preview of affected rows
@@ -218,14 +271,46 @@ class DataStudioApp(ctk.CTk):
         if not self._require_session():
             return
         self._clear_workspace()
+
+        header = ctk.CTkFrame(self.workspace, fg_color="transparent")
+        header.pack(fill="x", padx=15, pady=(10, 5))
+
         ctk.CTkLabel(
-            self.workspace, text="Audit Log (Change History)", font=ctk.CTkFont(size=16, weight="bold")
-        ).pack(anchor="w", padx=15, pady=(10, 5))
+            header, text="Audit Log (Change History)", font=ctk.CTkFont(size=16, weight="bold")
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            header,
+            text="Export Report (.md / .txt)",
+            fg_color="#2980b9",
+            command=self._export_audit_log,
+        ).pack(side="right")
 
         textbox = ctk.CTkTextbox(self.workspace)
         textbox.pack(fill="both", expand=True, padx=15, pady=10)
-        textbox.insert("1.0", "\n".join(self.session.audit_log))
+        textbox.insert("1.0", "\n".join(f"{i}. {log}" for i, log in enumerate(self.session.audit_log, 1)))
         textbox.configure(state="disabled")
+
+    def _export_audit_log(self):
+        if not self._require_session():
+            return
+        base_name = Path(self.session.filename).stem if self.session.filename else "dataset"
+        filepath = filedialog.asksaveasfilename(
+            title="Export Audit Log Report",
+            initialfile=f"audit_report_{base_name}.md",
+            defaultextension=".md",
+            filetypes=[
+                ("Markdown Report (*.md)", "*.md"),
+                ("Plain Text File (*.txt)", "*.txt"),
+            ],
+        )
+        if not filepath:
+            return
+        try:
+            self.session.export_audit_log(filepath)
+            messagebox.showinfo("Export Successful", f"Audit log saved to:\n{filepath}")
+        except Exception as e:
+            messagebox.showerror("Export Error", f"Could not export audit log:\n{e}")
 
     def _show_placeholder(self, title: str):
         if not self._require_session():
@@ -418,12 +503,39 @@ class DataStudioApp(ctk.CTk):
             self.show_ranges_outliers_view(selected_col=col)
         except ValueError as e:
             messagebox.showerror("Invalid Input", str(e))
+
     # --- VISUALIZATIONS VIEW ---
+
+    def _export_chart(self):
+        if self.current_fig is None:
+            messagebox.showwarning("No Chart", "Please generate a chart first before exporting.")
+            return
+
+        safe_name = self.viz_title_entry.get().strip().replace(" ", "_") or "chart"
+        filepath = filedialog.asksaveasfilename(
+            title="Export Chart",
+            initialfile=safe_name,
+            defaultextension=".png",
+            filetypes=[
+                ("PNG Image (*.png)", "*.png"),
+                ("PDF Document (*.pdf)", "*.pdf"),
+                ("SVG Vector (*.svg)", "*.svg"),
+                ("JPEG Image (*.jpg)", "*.jpg"),
+            ],
+        )
+        if not filepath:
+            return
+        try:
+            export_figure(self.current_fig, filepath, self.session)
+            messagebox.showinfo("Export Successful", f"Chart saved to:\n{filepath}")
+        except Exception as e:
+            messagebox.showerror("Export Error", f"Could not export chart:\n{e}")
 
     def show_visualizations_view(self):
         if not self._require_session():
             return
         self._clear_workspace()
+        self.current_fig = None
         self.current_canvas = None
 
         cols = list(self.session.current.columns)
@@ -472,7 +584,11 @@ class DataStudioApp(ctk.CTk):
 
         ctk.CTkButton(
             title_bar, text="Generate Chart", fg_color="green", command=self._render_chart
-        ).pack(side="left", padx=10)
+        ).pack(side="left", padx=(10, 5))
+
+        ctk.CTkButton(
+            title_bar, text="Export Chart", fg_color="#2980b9", command=self._export_chart
+        ).pack(side="left", padx=(5, 10))
 
         # Plot area
         self.plot_container = ctk.CTkFrame(self.workspace)
@@ -510,3 +626,42 @@ class DataStudioApp(ctk.CTk):
         self.current_canvas = FigureCanvasTkAgg(fig, master=self.plot_container)
         self.current_canvas.draw()
         self.current_canvas.get_tk_widget().pack(fill="both", expand=True, padx=5, pady=5)
+
+    def _apply_missing_cleanup(self):
+        strategy_map = {
+            "Drop fully empty rows": "drop_empty_rows",
+            "Drop all rows with any missing": "drop_any_missing_rows",
+            "Drop fully empty columns": "drop_empty_cols",
+            "Fill numeric with Mean / text with 'unknown'": "fill_mean",
+            "Fill numeric with 0 / text with 'unknown'": "fill_const",
+            "Fill numeric with Min": "fill_min",
+            "Fill numeric with Max": "fill_max",
+        }
+        try:
+            strategy_key = strategy_map[self.missing_strategy.get()]
+            result_msg = self.session.handle_missing_data(strategy_key)
+            self._update_status()
+            messagebox.showinfo("Missing Data Cleanup", result_msg)
+            self.show_missing_view()
+        except Exception as e:
+            messagebox.showerror("Cleanup Error", str(e))
+
+    # --- Export ---
+
+    def export_csv(self):
+        if not self._require_session():
+            return
+        sep = self.csv_sep_selector.get()
+        filepath = filedialog.asksaveasfilename(
+            title="Export Cleaned CSV",
+            initialfile=f"cleaned_{self.session.filename or 'data.csv'}",
+            defaultextension=".csv",
+            filetypes=[("CSV files (*.csv)", "*.csv")],
+        )
+        if not filepath:
+            return
+        try:
+            self.session.export_csv(filepath, sep=sep)
+            messagebox.showinfo("Export Successful", f"Saved CSV with '{sep}' separator to:\n{filepath}")
+        except Exception as e:
+            messagebox.showerror("Export Error", f"Could not export CSV:\n{e}")

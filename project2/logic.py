@@ -3,6 +3,7 @@ from pathlib import Path
 import pandas as pd
 from matplotlib.figure import Figure
 import seaborn as sns
+from datetime import datetime
 
 
 @dataclass
@@ -85,6 +86,100 @@ class DataSession:
             "dup_rows_preview": dup_rows.head(50),
             "dup_cols": dup_cols,
         }
+
+    # --- MISSING DATA CLEANUP ---
+
+    def handle_missing_data(self, strategy: str) -> str:
+        df = self.current
+        before_rows, before_cols = df.shape
+        before_missing = int(df.isna().sum().sum())
+
+        if before_missing == 0:
+            return "No missing values to clean."
+
+        num_cols = df.select_dtypes(include="number").columns.tolist()
+        obj_cols = df.select_dtypes(exclude="number").columns.tolist()
+
+        if strategy == "drop_empty_rows":
+            self.current = df.dropna(how="all").copy()
+            removed = before_rows - len(self.current)
+            msg = f"Dropped fully empty rows: {removed} removed (rows: {before_rows} -> {len(self.current)})"
+
+        elif strategy == "drop_any_missing_rows":
+            self.current = df.dropna(how="any").copy()
+            removed = before_rows - len(self.current)
+            msg = f"Dropped rows with any missing value: {removed} removed (rows: {before_rows} -> {len(self.current)})"
+
+        elif strategy == "drop_empty_cols":
+            self.current = df.dropna(axis=1, how="all").copy()
+            removed = before_cols - len(self.current.columns)
+            msg = f"Dropped fully empty columns: {removed} removed (cols: {before_cols} -> {len(self.current.columns)})"
+
+        elif strategy == "fill_mean":
+            updated = df.copy()
+            for col in num_cols:
+                if updated[col].isna().any():
+                    updated[col] = updated[col].fillna(updated[col].mean())
+            updated[obj_cols] = updated[obj_cols].fillna("unknown")
+            self.current = updated
+            filled = before_missing - int(self.current.isna().sum().sum())
+            msg = f"Filled {filled} missing cells (numeric: Mean, text: 'unknown')"
+
+        elif strategy == "fill_const":
+            updated = df.copy()
+            updated[num_cols] = updated[num_cols].fillna(0)
+            updated[obj_cols] = updated[obj_cols].fillna("unknown")
+            self.current = updated
+            filled = before_missing - int(self.current.isna().sum().sum())
+            msg = f"Filled {filled} missing cells (numeric: 0, text: 'unknown')"
+
+        elif strategy == "fill_min":
+            updated = df.copy()
+            for col in num_cols:
+                if updated[col].isna().any():
+                    updated[col] = updated[col].fillna(updated[col].min())
+            updated[obj_cols] = updated[obj_cols].fillna("unknown")
+            self.current = updated
+            filled = before_missing - int(self.current.isna().sum().sum())
+            msg = f"Filled {filled} missing cells (numeric: Min, text: 'unknown')"
+
+        elif strategy == "fill_max":
+            updated = df.copy()
+            for col in num_cols:
+                if updated[col].isna().any():
+                    updated[col] = updated[col].fillna(updated[col].max())
+            updated[obj_cols] = updated[obj_cols].fillna("unknown")
+            self.current = updated
+            filled = before_missing - int(self.current.isna().sum().sum())
+            msg = f"Filled {filled} missing cells (numeric: Max, text: 'unknown')"
+
+        else:
+            raise ValueError(f"Unknown missing-data strategy: {strategy}")
+
+        self.audit_log.append(msg)
+        return msg
+
+    # --- DUPLICATES CLEANUP ---
+
+    def drop_duplicate_rows(self) -> int:
+        before = len(self.current)
+        self.current = self.current.drop_duplicates().copy()
+        removed = before - len(self.current)
+        self.audit_log.append(
+            f"Dropped fully duplicated rows: {removed} removed (rows: {before} -> {len(self.current)})"
+        )
+        return removed
+
+    def drop_duplicate_columns(self) -> list[str]:
+        dup_col_mask = self.current.T.duplicated(keep="first")
+        dropped = self.current.columns[dup_col_mask].tolist()
+        if dropped:
+            self.current = self.current.loc[:, ~dup_col_mask].copy()
+            self.audit_log.append(
+                f"Dropped fully duplicated columns ({len(dropped)}): {', '.join(dropped)}"
+            )
+        return dropped
+
 
     # --- RANGES & OUTLIERS (Numeric + Text) ---
 
@@ -265,6 +360,112 @@ class DataSession:
 
         return count
 
+    # --- EXPORT ---
+
+    def export_csv(self, filepath: str | Path, sep: str = ",") -> None:
+        if sep not in {",", ";"}:
+            raise ValueError("Unsupported CSV separator. Please choose ',' or ';'.")
+        path = Path(filepath)
+        self.current.to_csv(path, sep=sep, index=False, encoding="utf-8")
+        self.audit_log.append(
+            f"Exported cleaned CSV to '{path.name}' (separator: '{sep}', rows: {len(self.current)})"
+        )
+
+
+    # --- DATA PROFILE & STATISTICS ---
+
+    def get_before_after_summary(self) -> dict:
+        return {
+            "raw_rows": len(self.raw),
+            "cur_rows": len(self.current),
+            "raw_cols": len(self.raw.columns),
+            "cur_cols": len(self.current.columns),
+            "raw_missing": int(self.raw.isna().sum().sum()),
+            "cur_missing": int(self.current.isna().sum().sum()),
+            "raw_duplicates": int(self.raw.duplicated().sum()),
+            "cur_duplicates": int(self.current.duplicated().sum()),
+        }
+
+    def get_column_profile(self) -> pd.DataFrame:
+        df = self.current
+        total_rows = len(df)
+        rows = []
+        for col in df.columns:
+            s = df[col]
+            missing_cnt = int(s.isna().sum())
+            missing_pct = round((missing_cnt / total_rows) * 100, 2) if total_rows > 0 else 0.0
+            samples = ", ".join(str(v) for v in s.dropna().unique()[:3]) or "—"
+            rows.append({
+                "Column": col,
+                "Type": str(s.dtype),
+                "Non-Null": int(s.notna().sum()),
+                "Missing": missing_cnt,
+                "Missing %": f"{missing_pct}%",
+                "Unique": int(s.nunique(dropna=True)),
+                "Sample Values": samples,
+            })
+        return pd.DataFrame(rows)
+
+    def get_descriptive_stats(self) -> pd.DataFrame:
+        stats = self.current.describe(include="all").round(4)
+        stats.insert(0, "Statistic", stats.index)
+        return stats.reset_index(drop=True)
+
+    # --- AUDIT LOG EXPORT (.txt / .md) ---
+
+    def export_audit_log(self, filepath: str | Path) -> None:
+        path = Path(filepath)
+        ext = path.suffix.lower()
+        if ext not in {".txt", ".md"}:
+            raise ValueError("Unsupported report format. Please choose .txt or .md.")
+
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        summary = self.get_before_after_summary()
+
+        if ext == ".md":
+            lines = [
+                "# Data Quality & Cleaning Audit Report",
+                "",
+                f"- **Source File:** `{self.filename}`",
+                f"- **Generated:** {timestamp}",
+                "",
+                "## Dataset Comparison (Raw vs. Current)",
+                "",
+                "| Metric | Raw | Current |",
+                "| :--- | :---: | :---: |",
+                f"| Rows | {summary['raw_rows']} | {summary['cur_rows']} |",
+                f"| Columns | {summary['raw_cols']} | {summary['cur_cols']} |",
+                f"| Missing Cells | {summary['raw_missing']} | {summary['cur_missing']} |",
+                f"| Exact Duplicate Rows | {summary['raw_duplicates']} | {summary['cur_duplicates']} |",
+                "",
+                "## Operation Log",
+                "",
+            ]
+            for idx, entry in enumerate(self.audit_log, start=1):
+                lines.append(f"{idx}. {entry}")
+        else:
+            lines = [
+                "DATA QUALITY & CLEANING AUDIT REPORT",
+                "=" * 42,
+                f"Source File : {self.filename}",
+                f"Generated   : {timestamp}",
+                "",
+                "DATASET COMPARISON (RAW -> CURRENT)",
+                "-" * 42,
+                f"Rows                 : {summary['raw_rows']} -> {summary['cur_rows']}",
+                f"Columns              : {summary['raw_cols']} -> {summary['cur_cols']}",
+                f"Missing Cells        : {summary['raw_missing']} -> {summary['cur_missing']}",
+                f"Exact Duplicate Rows : {summary['raw_duplicates']} -> {summary['cur_duplicates']}",
+                "",
+                "OPERATION LOG",
+                "-" * 42,
+            ]
+            for idx, entry in enumerate(self.audit_log, start=1):
+                lines.append(f"{idx}. {entry}")
+
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 
 # --- Visualization ---
 
@@ -363,3 +564,15 @@ def create_figure(
 
     fig.tight_layout()
     return fig
+
+def export_figure(fig: Figure | None, filepath: str | Path, session: DataSession | None = None) -> None:
+    if fig is None:
+        raise ValueError("No chart generated yet. Click 'Generate Chart' first.")
+    path = Path(filepath)
+    allowed_exts = {".png", ".pdf", ".svg", ".jpg", ".jpeg"}
+    if path.suffix.lower() not in allowed_exts:
+        raise ValueError("Unsupported file extension. Choose PNG, PDF, SVG, or JPG.")
+
+    fig.savefig(path, dpi=300, bbox_inches="tight")
+    if session is not None:
+        session.audit_log.append(f"Exported visualization to '{path.name}'")
